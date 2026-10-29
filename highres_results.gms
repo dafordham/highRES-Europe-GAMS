@@ -443,16 +443,10 @@ $offtext
 * pathways
 *********************************************************
 
-* [cl] Solve status, as numbers a caller can read. Both statuses were previously
-* only in highres.lst and in one field of the csv log line, which is why a
-* non-optimal solve could be consumed as if it were optimal: GAMS exits 0 and
-* the result parameters are still written. An infeasible fixed-fleet dispatch
-* reports o_ens_total = 0, which reads as a realisation that clears perfectly.
-*
-* modelstat 1 = optimal, 2 = locally optimal, 4 = infeasible, 5 = locally
-* infeasible, 7 = intermediate non-optimal, 19 = infeasible - no solution.
-* Anything other than 1 (or 8, integer solution, under unit commitment) must
-* not be ranked.
+* [cl] the solve status as numbers the loop can read. GAMS exits 0 even when
+* the model is infeasible, and an infeasible dispatch reports ENS = 0, so a
+* result is only used if its status says so. 1 optimal, 2 locally optimal,
+* 7 feasible but not proven optimal, 8 integer (unit commitment)
 
 parameter o_modelstat   model status of the solve;
 parameter o_solvestat   solver status of the solve;
@@ -460,34 +454,15 @@ o_modelstat = Dispatch.modelStat;
 o_solvestat = Dispatch.solveStat;
 display o_modelstat, o_solvestat;
 
-* [cl] var_ens, ens_total and every marginal land in results.gdx already, because
-* execute_unload dumps all symbols. What is added here is the share of demand
-*
-* One dual is worth reading off the solved model:
-*   eq_co2_target.M : if nonzero, the carbon cap is binding, and some of the
-*                      ENS is carbon-driven rather than adequacy-driven. 
+* [cl] ENS total and as a share of demand. per zone and hour it's var_ens,
+* which is in the gdx anyway
 
 $ifThen "%ens_obj%" == ON
 
 parameter o_ens_total   total energy not served;
-o_ens_total = ens_total.L;
-
-parameter o_ens_z(z)    energy not served by zone;
-o_ens_z(z) = sum(h,var_ens.L(h,z));
-
-parameter o_demand_total  total demand over the modelled horizon;
-o_demand_total = sum((z,h),demand(z,h));
-
-* [cl] ENS as a fraction of demand. 
-
 parameter o_ens_share   energy not served as a share of demand;
-o_ens_share$(o_demand_total > 0.) = o_ens_total/o_demand_total;
-
-parameter o_ens_share_z(z)  energy not served by zone as a share of zonal demand;
-o_ens_share_z(z)$(sum(h,demand(z,h)) > 0.)
-    = o_ens_z(z)/sum(h,demand(z,h));
-
+o_ens_total = ens_total.L;
+o_ens_share = o_ens_total/sum((z,h),demand(z,h));
 display o_ens_total, o_ens_share;
 
 $endIf
-
