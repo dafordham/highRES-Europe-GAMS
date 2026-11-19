@@ -55,6 +55,9 @@ $offdigit
 * fleet_from_inputs (ON/OFF) = write the fleet the inputs describe (existing
 *               capacity) to %outname%.gdx and stop.
 *               In highres_fleet_from_inputs.gms.
+* gen_no_new = [cl] comma-separated technologies that can't be built beyond
+*               their mandates (plants under construction). Existing plants
+*               still count and run. Empty = no limit.
 * co2intensity = Average annual carbon dioxide emission intensity
 *                the model is allowed to produce (gCO2/kWh)
 * emis_price = emission price for non VRE
@@ -126,6 +129,7 @@ $setglobal fleet_floor ""
 
 $setglobal ens_obj "OFF"
 $setglobal fleet_from_inputs "OFF"
+$setglobal gen_no_new ""
 
 *$setglobal co2intensity "2"
 $setglobal emis_price "0"
@@ -206,8 +210,14 @@ gen_lin(z,non_vre)=YES;
 
 parameter gen_mingen_lin(non_vre);
 gen_mingen_lin(non_vre)=gen_mingen(non_vre);
-gen_mingen_lin("NaturalgasOCGTnew")=0.0;
-gen_mingen_lin("NaturalgasCCGTwithCCSnewOT")=0.0;
+* pathways
+* [cl] was two lines naming NaturalgasOCGTnew and NaturalgasCCGTwithCCSnewOT,
+* which fail to compile when a name is not in the scenario. Names in their own
+* set don't, so the same lines work for their BASE and ours (no OT, existing
+* CCGT as NaturalgasCCGTnew, which would otherwise run at 50% in every hour)
+set gas_no_mingen / NaturalgasOCGTnew, NaturalgasCCGTnew,
+    NaturalgasCCGTwithCCSnew, NaturalgasCCGTwithCCSnewOT /;
+gen_mingen_lin(non_vre)$sum(gas_no_mingen$sameas(gas_no_mingen, non_vre), 1) = 0.0;
 
 $endIf
 
@@ -468,6 +478,23 @@ parameter gen_exist_r_on(z,g);
 gen_exist_r_on(z,vre)=sum((r,lt),gen_exist_pcap_r(vre,z,r,lt));
 
 var_exist_pcap_z.UP(z,g)$(not (sum(lt,gen_exist_pcap_z(z,g,lt)) > 0. or gen_exist_r_on(z,g) > 0.)) = 0.0;
+
+* pathways
+* [cl] No new building of the technologies in gen_no_new (coal, oil, unabated
+* CCGT). New capacity is capped at the mandate, the lower bound on the total
+* minus existing, so plants under construction can still be built. A plain
+* upper limit would not do: the input step cuts existing capacity down to it.
+* A name that is not a technology in the run stops here, so nothing slips
+* through on a typo.
+$ifThen.nonew NOT "%gen_no_new%" == ""
+set gen_no_new_names / %gen_no_new% /;
+set gen_no_new(g);
+gen_no_new(g) = yes$sum(gen_no_new_names$sameas(gen_no_new_names, g), 1);
+abort$(card(gen_no_new_names) <> card(gen_no_new))
+    "a name in gen_no_new is not a technology in this run", gen_no_new_names;
+var_new_pcap_z.UP(z,g)$gen_no_new(g)
+    = max(0, var_tot_pcap_z.LO(z,g) - var_exist_pcap_z.UP(z,g));
+$endIf.nonew
 
 * $IF "%fx_natcap%" == YES var_new_pcap.FX(g)$(gen_fx_natcap(g))=gen_fx_natcap(g);
 
