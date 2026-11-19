@@ -46,16 +46,15 @@ $offdigit
 * fx_caps_to = file containing capacities to fix the system to
 *
 * pathways
-* [cl] Climate-Robust Pathways switches:
-* fix_fleet = .dd with a solved fleet. every capacity is fixed to it, only
-*               dispatch is free
-* fleet_floor = the same .dd, for an expansion: existing fixed, new capacity
-*               can only go up. not together with fix_fleet
-* ens_obj (ON/OFF) = minimise energy not served instead of cost, at any cost.
-*               needs fix_fleet
+* Climate-Robust Pathways switches and global variables:
+* fix_fleet = .dd with a solved fleet. Every capacity is fixed to it. Used for the dispatch ENS test.
+* fleet_floor = the same .dd but for an expansion: existing is fixed, and new capacity
+*               can only go up. Not used together with fix_fleet
+*               Both are in highres_fix_fleet.gms.
+* ens_obj (ON/OFF) = minimise energy not served instead of cost. Needs fix_fleet
 * fleet_from_inputs (ON/OFF) = write the fleet the inputs describe (existing
-*               + under construction) to %outname%.gdx and stop. the starting
-*               fleet of a milestone
+*               capacity) to %outname%.gdx and stop.
+*               In highres_fleet_from_inputs.gms.
 * co2intensity = Average annual carbon dioxide emission intensity
 *                the model is allowed to produce (gCO2/kWh)
 * emis_price = emission price for non VRE
@@ -120,7 +119,7 @@ $setglobal trans_cap_lim "20"
 $setglobal fx_caps_to ""
 
 * pathways
-* [cl] Climate-Robust Pathways
+* Climate-Robust Pathways
 
 $setglobal fix_fleet ""
 $setglobal fleet_floor ""
@@ -543,182 +542,21 @@ $endIf
 
 
 *********************************************************
-*** CLIMATE-ROBUST PATHWAYS: fix the fleet            ***
+*** CLIMATE-ROBUST PATHWAYS: the fleet
 * pathways
 *********************************************************
 
-* [cl] fix_fleet and fleet_floor read the same .dd (written by caps2dd.py).
-* existing capacity is fixed either way. new capacity is fixed for a dispatch
-* (fix_fleet) and only floored for an expansion (fleet_floor), so it can grow.
-*
-* VRE is fixed per grid cell, never per zone: fixing both over-determines the
-* model, fixing only the zone lets the optimiser move VRE around, which is
-* investing, not dispatching. the zonal VRE bounds the scenario set further up
-* are freed, so the cells decide.
-
+* fix_fleet and fleet_floor read the same .dd, so fleet_dd is whichever is set.
 $setglobal fleet_dd ""
 $if NOT "%fix_fleet%" == "" $setglobal fleet_dd "%fix_fleet%"
 $if NOT "%fleet_floor%" == "" $setglobal fleet_dd "%fleet_floor%"
+$IF NOT "%fleet_dd%" == "" $INCLUDE %codefolderpath%/highres_fix_fleet.gms
 
-$ifThen.bothfleet NOT "%fix_fleet%" == ""
-$if NOT "%fleet_floor%" == "" $abort fix_fleet and fleet_floor are mutually exclusive: one pins capacity for a dispatch, the other floors it for an expansion
-$endIf.bothfleet
-
-$ifThen.fxfleet NOT "%fleet_dd%" == ""
-
-* [cl] caps2dd.py writes every parameter, empty or not, so a name that doesn't
-* match fails at compile time (error 141) instead of fixing to zero. don't
-* zero them before the include: that runs after the load and wipes the fleet
-
-parameters
-par_fix_new_pcap_z(z,g)            fixed new non-VRE capacity by zone
-par_fix_exist_pcap_z(z,g)          fixed existing non-VRE capacity by zone
-par_fix_new_vre_pcap_r(z,vre,r)    fixed new VRE capacity by grid cell
-par_fix_exist_vre_pcap_r(z,vre,r)  fixed existing VRE capacity by grid cell
-$IF "%storage%" == ON par_fix_new_store_pcap_z(z,s)
-$IF "%storage%" == ON par_fix_exist_store_pcap_z(z,s)
-$IF "%storage%" == ON par_fix_new_store_ecap_z(z,s)
-$IF "%storage%" == ON par_fix_exist_store_ecap_z(z,s)
-$IF "%hydrores%" == ON par_fix_new_hydro_ecap_z(z,hydro_res)
-$IF "%hydrores%" == ON par_fix_exist_hydro_ecap_z(z,hydro_res)
-par_fix_new_trans_pcap(z,z_alias,trans)
-par_fix_exist_trans_pcap(z,z_alias,trans)
-;
-
-$INCLUDE %datafolderpath%/%fleet_dd%.dd
-;
-
-* [cl] a floor sits floor_tol under the solved value. CPLEX can leave a level
-* up to eprhs above its own upper bound (1.50000042 on a 1.5 GW link), and a
-* floor there is .LO > .UP, which GAMS refuses. so floor_tol = eprhs in
-* cplex.opt, keep them equal. for a dispatch it's 0 and the .UP lines below
-* close the floor into a fixed value
-
-scalar floor_tol   CPLEX feasibility tolerance - see eprhs in cplex.opt / 1e-6 /;
-$if "%fleet_floor%" == "" floor_tol = 0;
-
-var_new_pcap_z.LO(z,non_vre) = max(0., par_fix_new_pcap_z(z,non_vre) - floor_tol);
-$if "%fleet_floor%" == "" var_new_pcap_z.UP(z,non_vre) = par_fix_new_pcap_z(z,non_vre);
-var_exist_pcap_z.FX(z,non_vre) = par_fix_exist_pcap_z(z,non_vre);
-
-* [cl] vre_lim is (vre,z,r) but the variables are (z,vre,r), so it goes in a
-* dollar condition, not the index
-
-var_exist_pcap_z.LO(z,vre) = 0.;
-var_exist_pcap_z.UP(z,vre) = inf;
-var_new_pcap_z.LO(z,vre)   = 0.;
-var_new_pcap_z.UP(z,vre)   = inf;
-
-var_new_vre_pcap_r.LO(z,vre,r)$(vre_lim(vre,z,r)) = max(0., par_fix_new_vre_pcap_r(z,vre,r) - floor_tol);
-$if "%fleet_floor%" == "" var_new_vre_pcap_r.UP(z,vre,r)$(vre_lim(vre,z,r)) = par_fix_new_vre_pcap_r(z,vre,r);
-var_exist_vre_pcap_r.FX(z,vre,r)$(vre_lim(vre,z,r)) = par_fix_exist_vre_pcap_r(z,vre,r);
-
-* [cl] EV storage isn't treated separately. fine with EV off, check before
-* turning it on
-
-$ifThen.fxstore "%storage%" == ON
-var_new_store_pcap_z.LO(z,s) = max(0., par_fix_new_store_pcap_z(z,s) - floor_tol);
-var_new_store_ecap_z.LO(z,s) = max(0., par_fix_new_store_ecap_z(z,s) - floor_tol);
-$if "%fleet_floor%" == "" var_new_store_pcap_z.UP(z,s) = par_fix_new_store_pcap_z(z,s);
-$if "%fleet_floor%" == "" var_new_store_ecap_z.UP(z,s) = par_fix_new_store_ecap_z(z,s);
-var_exist_store_pcap_z.FX(z,s) = par_fix_exist_store_pcap_z(z,s);
-var_exist_store_ecap_z.FX(z,s) = par_fix_exist_store_ecap_z(z,s);
-$endIf.fxstore
-
-$ifThen.fxhydro "%hydrores%" == ON
-var_new_hydro_ecap_z.LO(z,hydro_res) = max(0., par_fix_new_hydro_ecap_z(z,hydro_res) - floor_tol);
-$if "%fleet_floor%" == "" var_new_hydro_ecap_z.UP(z,hydro_res) = par_fix_new_hydro_ecap_z(z,hydro_res);
-var_exist_hydro_ecap_z.FX(z,hydro_res) = par_fix_exist_hydro_ecap_z(z,hydro_res);
-$endIf.fxhydro
-
-* [cl] transmission: this overrides trans_inv on purpose, the lines are part
-* of the fleet
-
-var_new_trans_pcap.LO(z,z_alias,trans)$(trans_links(z,z_alias,trans)) = max(0., par_fix_new_trans_pcap(z,z_alias,trans) - floor_tol);
-$if "%fleet_floor%" == "" var_new_trans_pcap.UP(z,z_alias,trans)$(trans_links(z,z_alias,trans)) = par_fix_new_trans_pcap(z,z_alias,trans);
-var_exist_trans_pcap.FX(z,z_alias,trans)$(trans_links(z,z_alias,trans)) = par_fix_exist_trans_pcap(z,z_alias,trans);
-
-$endIf.fxfleet
-
-
-*********************************************************
-*** CLIMATE-ROBUST PATHWAYS: a milestone's starting fleet
-* pathways
-*********************************************************
-
-* [cl] reads every capacity off the bounds the inputs just set, writes it to
-* the gdx and stops before solving. done in GAMS so the fleet is exactly what
-* the model sees (units, zones vs cells, link direction).
-*
-* existing: its upper bound if it has one (kept rather than retired),
-* otherwise its lower bound. new: only what the inputs force, plant under
-* construction, which they write as a lower bound on total capacity
-
+* The starting fleet: written to the gdx, then GAMS stops before the
+* equations, so nothing is solved.
 $ifThen.fromin "%fleet_from_inputs%" == ON
-
-$if NOT "%fleet_dd%" == "" $abort fleet_from_inputs reads the fleet from the inputs, so it cannot be combined with fix_fleet or fleet_floor
-
-var_exist_pcap_z.L(z,g) = var_exist_pcap_z.LO(z,g);
-var_exist_pcap_z.L(z,g)$(var_exist_pcap_z.UP(z,g) < inf) = var_exist_pcap_z.UP(z,g);
-var_exist_vre_pcap_r.L(z,vre,r)$(vre_lim(vre,z,r)) = var_exist_vre_pcap_r.LO(z,vre,r);
-var_exist_vre_pcap_r.L(z,vre,r)$(vre_lim(vre,z,r) and var_exist_vre_pcap_r.UP(z,vre,r) < inf)
-    = var_exist_vre_pcap_r.UP(z,vre,r);
-var_exist_trans_pcap.L(z,z_alias,trans)$(trans_links(z,z_alias,trans))
-    = var_exist_trans_pcap.LO(z,z_alias,trans);
-
-var_new_pcap_z.L(z,g)$(not vre(g)) = max(0.,
-    var_tot_pcap_z.LO(z,g) - var_exist_pcap_z.L(z,g));
-
-* [cl] new VRE is spread evenly over the zone's cells. at country level
-* there's one cell per zone
-
-parameter fleet_vre_short(z,vre)   VRE under construction not covered by existing capacity
-          fleet_vre_cells(z,vre)   number of cells the technology can use in the zone;
-fleet_vre_short(z,vre) = max(0., var_tot_pcap_z.LO(z,vre)
-    - sum(r$(vre_lim(vre,z,r)), var_exist_vre_pcap_r.L(z,vre,r)));
-fleet_vre_cells(z,vre) = sum(r$(vre_lim(vre,z,r)), 1);
-var_new_vre_pcap_r.L(z,vre,r)$(vre_lim(vre,z,r))
-    = fleet_vre_short(z,vre)/fleet_vre_cells(z,vre);
-var_new_pcap_z.L(z,vre) = sum(r$(vre_lim(vre,z,r)), var_new_vre_pcap_r.L(z,vre,r));
-
-* [cl] VRE the data gives a zone but none of its cells would be lost, since
-* the fleet is fixed per cell. stop rather than drop it
-abort$(sum((z,vre)$(fleet_vre_short(z,vre) - var_new_pcap_z.L(z,vre) > 1e-3
-    or (var_exist_pcap_z.UP(z,vre) < inf and var_exist_pcap_z.UP(z,vre)
-        - sum(r$(vre_lim(vre,z,r)), var_exist_vre_pcap_r.L(z,vre,r)) > 1e-3)), 1))
-    "VRE in a zone that is not in any of its grid cells", fleet_vre_short;
-
-var_new_trans_pcap.L(z,z_alias,trans) = 0.;
-
-$ifThen.fromstore "%storage%" == ON
-var_exist_store_pcap_z.L(z,s) = var_exist_store_pcap_z.LO(z,s);
-var_exist_store_pcap_z.L(z,s)$(var_exist_store_pcap_z.UP(z,s) < inf) = var_exist_store_pcap_z.UP(z,s);
-var_exist_store_ecap_z.L(z,s) = var_exist_store_ecap_z.LO(z,s);
-var_exist_store_ecap_z.L(z,s)$(var_exist_store_ecap_z.UP(z,s) < inf) = var_exist_store_ecap_z.UP(z,s);
-var_new_store_pcap_z.L(z,s) = max(0.,
-    var_tot_store_pcap_z.LO(z,s) - var_exist_store_pcap_z.L(z,s));
-var_new_store_ecap_z.L(z,s) = max(0.,
-    var_tot_store_ecap_z.LO(z,s) - var_exist_store_ecap_z.L(z,s));
-$endIf.fromstore
-
-$ifThen.fromhydro "%hydrores%" == ON
-var_exist_hydro_ecap_z.L(z,hydro_res) = var_exist_hydro_ecap_z.LO(z,hydro_res);
-var_exist_hydro_ecap_z.L(z,hydro_res)$(var_exist_hydro_ecap_z.UP(z,hydro_res) < inf)
-    = var_exist_hydro_ecap_z.UP(z,hydro_res);
-var_new_hydro_ecap_z.L(z,hydro_res) = max(0.,
-    var_tot_hydro_ecap_z.LO(z,hydro_res) - var_exist_hydro_ecap_z.L(z,hydro_res));
-$endIf.fromhydro
-
-execute_unload "%outname%.gdx"
-    var_exist_pcap_z, var_new_pcap_z, var_tot_pcap_z,
-    var_exist_vre_pcap_r, var_new_vre_pcap_r,
-    var_exist_trans_pcap, var_new_trans_pcap
-$IF "%storage%" == ON     , var_exist_store_pcap_z, var_new_store_pcap_z, var_exist_store_ecap_z, var_new_store_ecap_z
-$IF "%hydrores%" == ON    , var_exist_hydro_ecap_z, var_new_hydro_ecap_z
-;
-
+$INCLUDE %codefolderpath%/highres_fleet_from_inputs.gms
 $exit
-
 $endIf.fromin
 
 
@@ -755,7 +593,8 @@ eq_exist_vre_pcap_z
 eq_gen_vre
 eq_gen_vre_r
 
-eq_area_max
+* pathways
+$IF "%fix_fleet%" == "" eq_area_max
 
 eq_trans_tot_pcap
 eq_trans_flow
@@ -827,7 +666,7 @@ $ifThen "%ens_obj%" == ON
 
 $if "%fix_fleet%" == "" $abort ens_obj=ON requires fix_fleet: there is no fleet to dispatch (fleet_floor is for expansion solves, which minimise cost)
 
-* [cl] energy not served, whole system, whole horizon
+* energy not served for the whole system 
 
     eq_ens_total ..
         ens_total =E= sum((h,z),var_ens(h,z));
@@ -961,7 +800,8 @@ eq_exist_vre_pcap_z(z,vre)..
 * VRE capacity in each region must be less than or equal to buildable MW as
 *   governed by buildable area for each technology in that region
 
-eq_area_max(vre_lim(vre,z,r)) .. var_new_vre_pcap_r(z,vre,r) =L= area(vre,z,r);
+* pathways: not in a dispatch, see highres_fix_fleet.gms
+$IF "%fix_fleet%" == "" eq_area_max(vre_lim(vre,z,r)) .. var_new_vre_pcap_r(z,vre,r) =L= area(vre,z,r);
 
 
 *************************
@@ -1115,8 +955,6 @@ Dispatch.OptFile = 1;
 * pathways
 $ifThen.obj "%ens_obj%" == ON
 
-* [cl] cost is still computed but nothing limits it, so costs and the
-* generation mix of an ens_obj solve don't mean anything
 
 $ifThen.uc1 "%UC%" == ON
 

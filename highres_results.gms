@@ -443,9 +443,8 @@ $offtext
 * pathways
 *********************************************************
 
-* [cl] the solve status as numbers the loop can read. GAMS exits 0 even when
-* the model is infeasible, and an infeasible dispatch reports ENS = 0, so a
-* result is only used if its status says so. 1 optimal, 2 locally optimal,
+* writes the solve status as numbers the loop can read. 
+* The result is only used if its status says is: 1 optimal, 2 locally optimal,
 * 7 feasible but not proven optimal, 8 integer (unit commitment)
 
 parameter o_modelstat   model status of the solve;
@@ -454,8 +453,7 @@ o_modelstat = Dispatch.modelStat;
 o_solvestat = Dispatch.solveStat;
 display o_modelstat, o_solvestat;
 
-* [cl] ENS total and as a share of demand. per zone and hour it's var_ens,
-* which is in the gdx anyway
+* ENS total (GWh) and as a share of demand
 
 $ifThen "%ens_obj%" == ON
 
