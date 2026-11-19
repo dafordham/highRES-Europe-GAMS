@@ -211,13 +211,12 @@ gen_lin(z,non_vre)=YES;
 parameter gen_mingen_lin(non_vre);
 gen_mingen_lin(non_vre)=gen_mingen(non_vre);
 * pathways
-* [cl] was two lines naming NaturalgasOCGTnew and NaturalgasCCGTwithCCSnewOT,
-* which fail to compile when a name is not in the scenario. Names in their own
-* set don't, so the same lines work for their BASE and ours (no OT, existing
-* CCGT as NaturalgasCCGTnew, which would otherwise run at 50% in every hour)
-set gas_no_mingen / NaturalgasOCGTnew, NaturalgasCCGTnew,
-    NaturalgasCCGTwithCCSnew, NaturalgasCCGTwithCCSnewOT /;
-gen_mingen_lin(non_vre)$sum(gas_no_mingen$sameas(gas_no_mingen, non_vre), 1) = 0.0;
+* [cl] gas without a minimum, for BASE without OT (19 Nov). Existing CCGT is
+* NaturalgasCCGTnew, which would otherwise run at 50% in every hour. Every
+* name here must be in BASE, or GAMS stops (error 170)
+gen_mingen_lin("NaturalgasOCGTnew")=0.0;
+gen_mingen_lin("NaturalgasCCGTnew")=0.0;
+gen_mingen_lin("NaturalgasCCGTwithCCSnew")=0.0;
 
 $endIf
 
