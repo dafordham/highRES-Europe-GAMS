@@ -57,7 +57,7 @@ var_new_trans_pcap.FX(z,z_alias,trans)$(trans_links(z,z_alias,trans)) = par_fix_
 
 * A dispatch builds nothing, so the build limits are lifted, and eq_area_max is
 * left out in highres.gms. An expansion can end slightly over a limit, within
-* CPLEX's tolerance, because fixing that value would make the dispatch infeasible.
+* CPLEX's tolerance, and fixing that value would make the dispatch infeasible.
 
 var_tot_pcap_z.LO(z,g) = 0;
 var_tot_pcap_z.UP(z,g) = inf;
