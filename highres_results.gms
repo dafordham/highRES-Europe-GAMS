@@ -443,9 +443,7 @@ $offtext
 * pathways
 *********************************************************
 
-* writes the solve status as numbers the loop can read. 
-* The result is only used if its status says is: 1 optimal, 2 locally optimal,
-* 7 feasible but not proven optimal, 8 integer (unit commitment)
+* The solve status, read by the loop.
 
 parameter o_modelstat   model status of the solve;
 parameter o_solvestat   solver status of the solve;
@@ -453,7 +451,7 @@ o_modelstat = Dispatch.modelStat;
 o_solvestat = Dispatch.solveStat;
 display o_modelstat, o_solvestat;
 
-* ENS total (GWh) and as a share of demand
+* Energy not served, in GWh and as a share of demand
 
 $ifThen "%ens_obj%" == ON
 

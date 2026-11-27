@@ -46,14 +46,14 @@ $offdigit
 * fx_caps_to = file containing capacities to fix the system to
 *
 * pathways
-* Climate-Robust Pathways switches and global variables:
-* fix_fleet = .dd with a solved fleet. Every capacity is fixed to it. Used for the dispatch ENS test.
-* fleet_floor = the same .dd but for an expansion: existing is fixed, and new capacity
-*               can only go up. Not used together with fix_fleet
+* Climate-Robust Pathways switches:
+* fix_fleet = .dd with a solved fleet. Every capacity is fixed to it, for a dispatch.
+* fleet_floor = the same .dd for an expansion: existing is fixed, new capacity
+*               can only grow. Not together with fix_fleet.
 *               Both are in highres_fix_fleet.gms.
-* ens_obj (ON/OFF) = minimise energy not served instead of cost. Needs fix_fleet
-* fleet_from_inputs (ON/OFF) = write the fleet the inputs describe (existing
-*               capacity) to %outname%.gdx and stop.
+* ens_obj (ON/OFF) = minimise energy not served instead of cost. Needs fix_fleet.
+* fleet_from_inputs (ON/OFF) = write the existing fleet from the inputs to
+*               %outname%.gdx and stop.
 *               In highres_fleet_from_inputs.gms.
 * co2intensity = Average annual carbon dioxide emission intensity
 *                the model is allowed to produce (gCO2/kWh)
@@ -206,11 +206,8 @@ gen_lin(z,non_vre)=YES;
 
 parameter gen_mingen_lin(non_vre);
 gen_mingen_lin(non_vre)=gen_mingen(non_vre);
-* pathways
-* [cl] Gas and oil without a minimum. Without unit commitment a minimum makes
-* a plant run at it in every hour. Every name here must be in BASE, or GAMS
-* stops (error 170)
 gen_mingen_lin("NaturalgasOCGTnew")=0.0;
+* pathways
 gen_mingen_lin("NaturalgasCCGTnew")=0.0;
 gen_mingen_lin("NaturalgasCCGTwithCCSnew")=0.0;
 gen_mingen_lin("OilCCGT")=0.0;
@@ -476,11 +473,9 @@ gen_exist_r_on(z,vre)=sum((r,lt),gen_exist_pcap_r(vre,z,r,lt));
 
 var_exist_pcap_z.UP(z,g)$(not (sum(lt,gen_exist_pcap_z(z,g,lt)) > 0. or gen_exist_r_on(z,g) > 0.)) = 0.0;
 
-* pathways
-* [cl] No new build of the technologies flagged sunset in the technology data,
+* No new build of the technologies flagged sunset in the technology data,
 * except plants under construction. These come in as a lower bound on the
-* total, so new capacity is capped at that bound minus existing. Fixing it to
-* 0 would make those zones infeasible.
+* total, so new capacity is capped at that bound minus existing.
 var_new_pcap_z.UP(z,g)$gen_sunset(g)
     = max(0, var_tot_pcap_z.LO(z,g) - var_exist_pcap_z.UP(z,g));
 
@@ -679,9 +674,9 @@ $endIf
 * pathways
 $ifThen "%ens_obj%" == ON
 
-$if "%fix_fleet%" == "" $abort ens_obj=ON requires fix_fleet: there is no fleet to dispatch (fleet_floor is for expansion solves, which minimise cost)
+$if "%fix_fleet%" == "" $abort ens_obj=ON needs fix_fleet, it dispatches a fixed fleet
 
-* energy not served for the whole system 
+* energy not served for the whole system
 
     eq_ens_total ..
         ens_total =E= sum((h,z),var_ens(h,z));

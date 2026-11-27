@@ -1,23 +1,14 @@
-* Climate-Robust Pathways: fix the fleet, for a dispatch (fix_fleet)
-* or floor it, for an expansion (fleet_floor). highres.gms includes this
-* file when one of the two is set.
-
-* fix_fleet and fleet_floor read the same .dd (written by caps2dd.py).
-* existing capacity is fixed either way. new capacity is fixed for a dispatch
-* (fix_fleet), and only constrained from below for an expansion (fleet_floor), so it can only grow.
-*
-* VRE is fixed per grid cell, never per zone: fixing both over-determines the
-* model, fixing only the zone lets the optimiser move VRE around, which is
-* investing, not dispatching. 
+* Climate-Robust Pathways: the fleet from a .dd written by caps2dd.py.
+* Existing capacity is fixed. fix_fleet also fixes new capacity, for a
+* dispatch. fleet_floor floors it, for an expansion, so it can only grow.
+* VRE is fixed per grid cell.
 
 $ifThen.bothfleet NOT "%fix_fleet%" == ""
-$if NOT "%fleet_floor%" == "" $abort fix_fleet and fleet_floor are mutually exclusive: one pins capacity for a dispatch, the other constrains it from below for an expansion
+$if NOT "%fleet_floor%" == "" $abort fix_fleet (dispatch) and fleet_floor (expansion) cannot both be set
 $endIf.bothfleet
 
-* caps2dd.py writes every parameter below into the .dd, even the empty
-* ones. So if a name here and in the .dd don't match, GAMS stops at compile
-* time (error 141) instead of fixing that capacity to zero.
-* The .dd loads at compile time and the zeroing runs later, at execution, so it would wipe the fleet.
+* caps2dd.py writes every parameter, even empty ones, so a name that doesn't
+* match the .dd stops GAMS.
 
 parameters
 par_fix_new_pcap_z(z,g)            fixed new non-VRE capacity by zone
@@ -37,18 +28,14 @@ par_fix_exist_trans_pcap(z,z_alias,trans)
 $INCLUDE %datafolderpath%/%fleet_dd%.dd
 ;
 
-* Zonal VRE is left free, VRE is fixed per grid cell below.
-* vre_lim is (vre,z,r) but the variables are (z,vre,r), so it goes in a
-* dollar condition, not the index.
+* Zonal VRE is free, the cells are fixed below.
 
 var_exist_pcap_z.LO(z,vre) = 0.;
 var_exist_pcap_z.UP(z,vre) = inf;
 var_new_pcap_z.LO(z,vre)   = 0.;
 var_new_pcap_z.UP(z,vre)   = inf;
 
-* Existing capacity is fixed in both modes. Transmission overrides
-* trans_inv on purpose, the lines are part of the fleet. EV storage isn't
-* treated separately, fine with EV off, check before turning it on.
+* Existing capacity is fixed in both modes.
 
 var_exist_pcap_z.FX(z,g)$(not vre(g)) = par_fix_exist_pcap_z(z,g);
 var_exist_vre_pcap_r.FX(z,vre,r)$(vre_lim(vre,z,r)) = par_fix_exist_vre_pcap_r(z,vre,r);
@@ -68,10 +55,9 @@ $IF "%storage%" == ON var_new_store_ecap_z.FX(z,s) = par_fix_new_store_ecap_z(z,
 $IF "%hydrores%" == ON var_new_hydro_ecap_z.FX(z,hydro_res) = par_fix_new_hydro_ecap_z(z,hydro_res);
 var_new_trans_pcap.FX(z,z_alias,trans)$(trans_links(z,z_alias,trans)) = par_fix_new_trans_pcap(z,z_alias,trans);
 
-* A dispatch builds nothing, so the limits on how much can be built are
-* lifted. The expansion can end a bit over a limit, within CPLEX's tolerance, and fixing that exactly made
-* the dispatch infeasible.
-* eq_area_max is left out too, in highres.gms.
+* A dispatch builds nothing, so the build limits are lifted, and eq_area_max is
+* left out in highres.gms. An expansion can end slightly over a limit, within
+* CPLEX's tolerance, because fixing that value would make the dispatch infeasible.
 
 var_tot_pcap_z.LO(z,g) = 0;
 var_tot_pcap_z.UP(z,g) = inf;
@@ -84,12 +70,11 @@ $IF "%hydrores%" == ON var_tot_hydro_ecap_z.UP(z,hydro_res) = inf;
 
 $else.mode
 
-* Expansion: new capacity can only grow from what was built.
-* The floor sits a little under what the last expansion built, by
-* floor_tol tolerance. CPLEX can leave a value slightly above its own upper bound, by
-* up to eprhs, its feasibility tolerance. A floor at that value would sit above the upper bound, and GAMS refuses .LO > .UP, so here we keep floor_tol equal to eprhs.
+* Expansion: new capacity can only grow. Its floor is what was built minus
+* floor_tol. A solved value can be above its own upper bound by up to CPLEX's
+* eprhs, and a floor right at it would make .LO > .UP, which GAMS refuses.
 
-scalar floor_tol   equal to CPLEX eprhs (default 1e-6) / 1e-6 /;
+scalar floor_tol   same as CPLEX eprhs / 1e-6 /;
 
 var_new_pcap_z.LO(z,g)$(not vre(g)) = max(0., par_fix_new_pcap_z(z,g) - floor_tol);
 var_new_vre_pcap_r.LO(z,vre,r)$(vre_lim(vre,z,r)) = max(0., par_fix_new_vre_pcap_r(z,vre,r) - floor_tol);
